@@ -1,0 +1,659 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>IBM City Snow Globe</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #000; }
+    body { font-family: Arial, Helvetica, sans-serif; }
+    #stage {
+      position: fixed; inset: 0; overflow: hidden;
+      background: radial-gradient(ellipse 54% 58% at 50% 45%, #333 0%, #171717 42%, #000 82%);
+    }
+    canvas { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; }
+    canvas:active { cursor: grabbing; }
+    .instruction {
+      position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%);
+      color: rgba(232, 244, 249, .55); font-size: 11px; letter-spacing: .18em;
+      text-transform: uppercase; white-space: nowrap; pointer-events: none;
+      text-shadow: 0 1px 10px #000;
+      transition: opacity .45s ease;
+    }
+    .instruction.hidden { opacity: 0; }
+    .fairy-lights {
+      position: fixed; z-index: 10; inset: 0 0 auto; height: 145px;
+      display: flex; justify-content: space-around; align-items: flex-start;
+      padding: 11px 2.5vw 0; pointer-events: none;
+    }
+    .fairy-lights::before {
+      content: ''; position: absolute; left: 0; right: 0; top: 12px; height: 60px;
+      border-top: 2px solid rgba(24, 31, 28, .96); border-radius: 0 0 50% 50%;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, .85);
+    }
+    .fairy-bulb {
+      --bulb: #fff; --drop: 0px; --delay: 0s;
+      position: relative; z-index: 1; width: 30px; height: 45px; margin-top: var(--drop);
+      border-radius: 50% 50% 55% 55%; background: var(--bulb); color: var(--bulb);
+      border: 2px solid rgba(255,255,255,.4);
+      box-shadow: 0 0 18px currentColor, 0 0 45px currentColor, 0 0 78px color-mix(in srgb, currentColor 55%, transparent);
+      animation: fairy-twinkle 2.8s ease-in-out var(--delay) infinite alternate;
+    }
+    .fairy-bulb::before {
+      content: ''; position: absolute; width: 15px; height: 15px; left: 5px; top: -15px;
+      border-radius: 1px; background: #27312e; box-shadow: 0 -15px 0 -6px #27312e;
+    }
+    @keyframes fairy-twinkle { from { opacity: .7; filter: brightness(.8); } to { opacity: 1; filter: brightness(1.34); } }
+    .credit {
+      position: fixed; z-index: 10; right: 24px; bottom: 20px;
+      color: rgba(242, 248, 250, .72); font-size: 12px; letter-spacing: .075em;
+      text-shadow: 0 1px 8px rgba(0, 0, 0, .9); pointer-events: none;
+    }
+    .snow-toggle {
+      position: fixed; z-index: 11; left: 24px; bottom: 18px; padding: 9px 14px;
+      color: rgba(244, 250, 252, .92); background: rgba(18, 27, 31, .72);
+      border: 1px solid rgba(173, 221, 234, .52); border-radius: 999px;
+      box-shadow: 0 4px 18px rgba(0,0,0,.35); font: 600 11px/1 Arial, Helvetica, sans-serif;
+      letter-spacing: .1em; text-transform: uppercase; cursor: pointer; transition: background .2s ease, border-color .2s ease;
+    }
+    .snow-toggle:hover { background: rgba(57, 96, 113, .78); border-color: rgba(218, 247, 255, .9); }
+  </style>
+  <script type="importmap">
+    { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" } }
+  </script>
+</head>
+<body>
+  <main id="stage" aria-label="Interactive snow globe containing an IBM city building"></main>
+  <div class="instruction">Move mouse · drag to rotate</div>
+  <div class="fairy-lights" aria-hidden="true"></div>
+  <div class="credit">IBM Christmas by Simon Greig</div>
+  <button class="snow-toggle" id="snow-toggle" type="button" aria-pressed="true">Stop snow</button>
+
+  <script type="module">
+    import * as THREE from 'three';
+
+    const stage = document.querySelector('#stage');
+    const hint = document.querySelector('.instruction');
+    const snowToggle = document.querySelector('#snow-toggle');
+    let snowing = true;
+    snowToggle.addEventListener('click', () => {
+      snowing = !snowing;
+      // Restarting feeds flakes back into the globe over several seconds instead of showing one burst.
+      snowRestarting = snowing;
+      snowToggle.textContent = snowing ? 'Stop snow' : 'Start snow';
+      snowToggle.setAttribute('aria-pressed', String(snowing));
+    });
+    // Screen-space fairy lights remain fixed above the scene instead of rotating with the globe.
+    const fairyLights = document.querySelector('.fairy-lights');
+    const fairyColors = ['#ff5964', '#ffc857', '#65dc9b', '#62b7ff', '#be8cff', '#ff82bd', '#7fe6e1'];
+    for (let index = 0; index < 29; index++) {
+      const bulb = document.createElement('span');
+      bulb.className = 'fairy-bulb';
+      bulb.style.setProperty('--bulb', fairyColors[index % fairyColors.length]);
+      bulb.style.setProperty('--drop', `${(index % 4) * 9}px`);
+      bulb.style.setProperty('--delay', `${-(index % 7) * .31}s`);
+      fairyLights.append(bulb);
+    }
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.setSize(innerWidth, innerHeight);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    stage.append(renderer.domElement);
+
+    const scene = new THREE.Scene();
+
+    // A studio-like environment map gives the glass and metal believable reflections of exterior cool and warm lights.
+    function createReflectionEnvironment() {
+      const canvas = document.createElement('canvas');
+      canvas.width = 1024; canvas.height = 512;
+      const context = canvas.getContext('2d');
+      context.fillStyle = '#06080a'; context.fillRect(0, 0, canvas.width, canvas.height);
+      const horizon = context.createLinearGradient(0, 0, 0, canvas.height);
+      horizon.addColorStop(0, '#020304'); horizon.addColorStop(.42, '#10171d'); horizon.addColorStop(.52, '#4b6574'); horizon.addColorStop(.61, '#090c0e'); horizon.addColorStop(1, '#010102');
+      context.fillStyle = horizon; context.fillRect(0, 0, canvas.width, canvas.height);
+      const strips = [
+        ['#9de8ff', 76, 34, 46, 390], ['#ffca8a', 228, 85, 24, 305],
+        ['#dff8ff', 514, 0, 80, 512], ['#87d9ff', 805, 30, 38, 418], ['#ffd7ad', 928, 94, 30, 290]
+      ];
+      for (const [color, x, y, width, height] of strips) {
+        const gradient = context.createLinearGradient(x, 0, x + width, 0);
+        gradient.addColorStop(0, 'rgba(0,0,0,0)'); gradient.addColorStop(.35, color); gradient.addColorStop(.65, color); gradient.addColorStop(1, 'rgba(0,0,0,0)');
+        context.globalAlpha = .88; context.fillStyle = gradient; context.fillRect(x, y, width, height);
+      }
+      context.globalAlpha = 1;
+      const texture = new THREE.CanvasTexture(canvas);
+      texture.mapping = THREE.EquirectangularReflectionMapping;
+      texture.colorSpace = THREE.SRGBColorSpace;
+      const generator = new THREE.PMREMGenerator(renderer);
+      const environment = generator.fromEquirectangular(texture).texture;
+      texture.dispose(); generator.dispose();
+      return environment;
+    }
+    scene.environment = createReflectionEnvironment();
+
+    const camera = new THREE.PerspectiveCamera(34, innerWidth / innerHeight, .1, 100);
+    camera.position.set(0, .25, 10.4);
+
+    const world = new THREE.Group();
+    // Scale the full snow-globe assembly (glass, city, snow and base) uniformly to 80%.
+    world.scale.setScalar(.8);
+    // Centre the complete globe-and-base silhouette vertically, rather than centring the glass alone.
+    world.position.y = .22;
+    scene.add(world);
+
+    // Subtle reflection pool beneath the globe.
+    const pool = new THREE.Mesh(
+      new THREE.CircleGeometry(3.6, 96),
+      new THREE.MeshBasicMaterial({ color: 0x394653, transparent: true, opacity: .12 })
+    );
+    pool.rotation.x = -Math.PI / 2; pool.position.y = -3.285; scene.add(pool);
+
+    // Barely perceptible neutral ambience preserves detail without competing with the local practical lights.
+    scene.add(new THREE.AmbientLight(0xffffff, .16));
+
+    // A restrained side key brings out the turned-metal base without lighting the entire globe.
+    const baseSpot = new THREE.SpotLight(0xb9dbed, 20, 12, Math.PI / 7, .7, 1.8);
+    baseSpot.position.set(-4.1, .15, 4.2);
+    baseSpot.target.position.set(0, -2.38, 0);
+    baseSpot.castShadow = true;
+    baseSpot.shadow.mapSize.set(512, 512);
+    scene.add(baseSpot, baseSpot.target);
+
+    const globe = new THREE.Group();
+    globe.rotation.set(-.08, -.38, 0);
+    world.add(globe);
+
+    // The turned-metal base.
+    const baseMaterial = new THREE.MeshPhysicalMaterial({ color: 0x11161a, metalness: .92, roughness: .19, clearcoat: .45, clearcoatRoughness: .12 });
+    const lowerBase = new THREE.Mesh(new THREE.CylinderGeometry(2.18, 2.42, .52, 96), baseMaterial);
+    lowerBase.position.y = -2.63; lowerBase.castShadow = lowerBase.receiveShadow = true; globe.add(lowerBase);
+
+    // Raised block lettering is embossed into the front-lower surface of the black metal base.
+    const blockAlphabet = {
+      A: ['01110','10001','10001','11111','10001','10001','10001'],
+      C: ['01111','10000','10000','10000','10000','10000','01111'],
+      E: ['11111','10000','10000','11110','10000','10000','11111'],
+      H: ['10001','10001','10001','11111','10001','10001','10001'],
+      I: ['11111','00100','00100','00100','00100','00100','11111'],
+      M: ['10001','11011','10101','10101','10001','10001','10001'],
+      R: ['11110','10001','10001','11110','10100','10010','10001'],
+      S: ['01111','10000','10000','01110','00001','00001','11110'],
+      T: ['11111','00100','00100','00100','00100','00100','00100'],
+      Y: ['10001','10001','01010','00100','00100','00100','00100'],
+      ' ': ['000','000','000','000','000','000','000']
+    };
+    const greetingMaterial = new THREE.MeshStandardMaterial({ color: 0xe1ad62, metalness: .72, roughness: .25, emissive: 0x2a1807, emissiveIntensity: .28 });
+    const baseGreeting = new THREE.Group();
+    function addEmbossedLine(text, centerY, cell) {
+      const glyphWidth = character => (blockAlphabet[character] || blockAlphabet[' '])[0].length;
+      const units = [...text].reduce((total, character, index) => total + glyphWidth(character) + (index < text.length - 1 ? 1 : 0), 0) - 1;
+      let cursor = -units * cell / 2;
+      for (const character of text) {
+        const glyph = blockAlphabet[character] || blockAlphabet[' '];
+        glyph.forEach((row, rowIndex) => {
+          [...row].forEach((pixel, columnIndex) => {
+            if (pixel !== '1') return;
+            const block = new THREE.Mesh(new THREE.BoxGeometry(cell * .94, cell * .94, .06), greetingMaterial);
+            // Rotate the block face 90° onto the flat underside of the lower base.
+            const blockY = centerY + (3 - rowIndex) * cell;
+            block.position.set(cursor + columnIndex * cell + cell / 2, -.29, blockY);
+            block.rotation.x = Math.PI / 2;
+            block.castShadow = true;
+            baseGreeting.add(block);
+          });
+        });
+        cursor += (glyph[0].length + 1) * cell;
+      }
+    }
+    addEmbossedLine('MERRY', .10, .04);
+    addEmbossedLine('CHRISTMAS', -.16, .03);
+    // Enlarge the underside lettering in its own flat plane without moving it away from the base.
+    baseGreeting.scale.set(2.7, 1, 2.7);
+    lowerBase.add(baseGreeting);
+
+    const bevel = new THREE.Mesh(new THREE.TorusGeometry(2.25, .105, 18, 96), new THREE.MeshStandardMaterial({ color: 0x7a8a90, metalness: .94, roughness: .2 }));
+    bevel.rotation.x = Math.PI / 2; bevel.position.y = -2.38; globe.add(bevel);
+    const upperBase = new THREE.Mesh(new THREE.CylinderGeometry(1.86, 2.15, .36, 96), new THREE.MeshStandardMaterial({ color: 0x253039, metalness: .83, roughness: .23 }));
+    upperBase.position.y = -2.31; upperBase.castShadow = true; globe.add(upperBase);
+    const badge = new THREE.Mesh(new THREE.TorusGeometry(1.87, .028, 10, 96), new THREE.MeshBasicMaterial({ color: 0xb8e2ef, transparent: true, opacity: .58 }));
+    badge.rotation.x = Math.PI / 2; badge.position.y = -2.105; globe.add(badge);
+
+    // Snow field inside the glass sphere.
+    const interior = new THREE.Group();
+    interior.position.y = -.05;
+    globe.add(interior);
+    const snowGround = new THREE.Mesh(
+      new THREE.SphereGeometry(2.56, 80, 32, 0, Math.PI * 2, 0, Math.PI / 2),
+      new THREE.MeshStandardMaterial({ color: 0xeaf6fb, roughness: .82, metalness: 0 })
+    );
+    snowGround.scale.y = .18; snowGround.position.y = -2.02; snowGround.receiveShadow = true; interior.add(snowGround);
+
+    // Opaque snowy plinth closes the space between the terrain and the metal base at every viewing angle.
+    const innerSnowPlinth = new THREE.Mesh(
+      new THREE.CylinderGeometry(2.55, 2.42, .58, 96),
+      new THREE.MeshStandardMaterial({ color: 0xddebf0, roughness: .66, metalness: .06 })
+    );
+    innerSnowPlinth.position.y = -2.20;
+    innerSnowPlinth.castShadow = true;
+    innerSnowPlinth.receiveShadow = true;
+    interior.add(innerSnowPlinth);
+    const plinthLip = new THREE.Mesh(
+      new THREE.TorusGeometry(2.54, .052, 12, 96),
+      new THREE.MeshStandardMaterial({ color: 0xc7e5f1, roughness: .42, metalness: .14 })
+    );
+    plinthLip.rotation.x = Math.PI / 2;
+    plinthLip.position.y = -1.92;
+    interior.add(plinthLip);
+
+    function createBuilding(x, z, height, width, depth, main = false) {
+      const group = new THREE.Group();
+      const facade = new THREE.MeshStandardMaterial({ color: main ? 0xd9dde0 : 0xbdc7cc, roughness: .43, metalness: .27 });
+      const body = new THREE.Mesh(new THREE.BoxGeometry(width, height, depth), facade);
+      body.position.y = height / 2 - 1.83; body.castShadow = body.receiveShadow = true; group.add(body);
+
+      const glass = new THREE.MeshStandardMaterial({ color: 0x16313b, roughness: .16, metalness: .38, emissive: 0x061923, emissiveIntensity: .25 });
+      const litGlass = new THREE.MeshStandardMaterial({ color: 0xffd196, roughness: .2, metalness: .12, emissive: 0xff9d3d, emissiveIntensity: 1.35 });
+      const windowCols = Math.max(2, Math.round(width / .32));
+      const windowRows = Math.max(3, Math.round(height / .31));
+      const windowW = width / windowCols * .47, windowH = height / windowRows * .66;
+      for (let row = 0; row < windowRows; row++) {
+        for (let col = 0; col < windowCols; col++) {
+          if ((row + col * 3) % 11 === 0 && !main) continue;
+          // The IBM tower has a deliberately varied 50% of its offices illuminated.
+          const paneMaterial = Math.random() < .5 ? litGlass : glass;
+          const pane = new THREE.Mesh(new THREE.BoxGeometry(windowW, windowH, .018), paneMaterial);
+          pane.position.set(-width / 2 + (col + .5) * width / windowCols, -1.83 + .14 + (row + .5) * height / windowRows, depth / 2 + .012);
+          group.add(pane);
+          if (main) {
+            const rear = pane.clone(); rear.position.z = -depth / 2 - .012; rear.rotation.y = Math.PI; group.add(rear);
+          }
+        }
+      }
+      // Side glazing gives the façade the strongly vertical office tower character from the reference.
+      for (let row = 0; row < windowRows; row++) {
+        for (let col = 0; col < Math.max(2, Math.round(depth / .32)); col++) {
+          const paneMaterial = Math.random() < .5 ? litGlass : glass;
+          const pane = new THREE.Mesh(new THREE.BoxGeometry(.018, windowH, depth / Math.max(2, Math.round(depth / .32)) * .46), paneMaterial);
+          pane.position.set(width / 2 + .012, -1.83 + .14 + (row + .5) * height / windowRows, -depth / 2 + (col + .5) * depth / Math.max(2, Math.round(depth / .32)));
+          group.add(pane);
+        }
+      }
+      const crown = new THREE.Mesh(new THREE.BoxGeometry(width + .06, .12, depth + .06), new THREE.MeshStandardMaterial({ color: 0xe6ecee, metalness: .3, roughness: .3 }));
+      crown.position.y = height - 1.77; group.add(crown);
+      group.position.set(x, 0, z);
+      return group;
+    }
+
+    const mainTower = createBuilding(.1, .02, 2.86, 1.22, .72, true);
+    mainTower.rotation.y = -.25; interior.add(mainTower);
+    const leftTower = createBuilding(-1.1, -.34, 1.82, .7, .62, false); leftTower.rotation.y = .08; interior.add(leftTower);
+    const rearTower = createBuilding(.98, -.68, 1.42, .58, .55, false); rearTower.rotation.y = -.5; interior.add(rearTower);
+    const tinyTower = createBuilding(-.12, -1.08, 1.02, .48, .44, false); tinyTower.rotation.y = -.2; interior.add(tinyTower);
+
+    // A real roof billboard: the board, lit IBM face, and scaffold are all children of the tower.
+    // That makes the complete sign rotate with the building rather than face the camera independently.
+    function billboardTexture() {
+      const canvas = document.createElement('canvas'); canvas.width = 1024; canvas.height = 460;
+      const ctx = canvas.getContext('2d');
+      const sky = ctx.createLinearGradient(0, 0, 0, canvas.height);
+      sky.addColorStop(0, '#163a55'); sky.addColorStop(1, '#07131c');
+      ctx.fillStyle = sky; ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.strokeStyle = 'rgba(168,226,255,.52)'; ctx.lineWidth = 18; ctx.strokeRect(18, 18, canvas.width - 36, canvas.height - 36);
+      // Construct the IBM mark from eight individually illuminated horizontal bars.
+      const logoCenterY = canvas.height / 2 - 8;
+      ctx.font = '900 380px Arial Black, Arial, sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      for (let bar = 0; bar < 8; bar++) {
+        const barY = logoCenterY - 180 + bar * 45;
+        ctx.save();
+        ctx.beginPath(); ctx.rect(24, barY, canvas.width - 48, 32); ctx.clip();
+        ctx.shadowColor = '#ffad49'; ctx.shadowBlur = 28;
+        ctx.fillStyle = '#fff1ca';
+        ctx.fillText('IBM', canvas.width / 2, logoCenterY);
+        ctx.restore();
+      }
+      const texture = new THREE.CanvasTexture(canvas); texture.colorSpace = THREE.SRGBColorSpace; return texture;
+    }
+    const billboard = new THREE.Group();
+    const board = new THREE.Mesh(new THREE.BoxGeometry(1.22, .55, .055), new THREE.MeshStandardMaterial({ color: 0x1c130c, metalness: .5, roughness: .22, emissive: 0x4a240c, emissiveIntensity: .82 }));
+    board.position.set(0, 1.42, .36); billboard.add(board);
+    const ibmFace = new THREE.Mesh(new THREE.PlaneGeometry(1.11, .45), new THREE.MeshBasicMaterial({ map: billboardTexture(), toneMapped: false }));
+    ibmFace.position.set(0, 1.42, .393); billboard.add(ibmFace);
+    // A forward-facing spot prevents the illuminated logo from spilling light onto the rear of its sign board.
+    const signGlow = new THREE.SpotLight(0xffa545, 6.4, 2.7, Math.PI / 4, .62, 2);
+    signGlow.position.set(0, 1.42, .43);
+    signGlow.target.position.set(0, 1.42, 1.15);
+    billboard.add(signGlow, signGlow.target);
+    const scaffoldMat = new THREE.MeshStandardMaterial({ color: 0x677d89, metalness: .88, roughness: .24 });
+    for (const x of [-.42, .42]) {
+      const upright = new THREE.Mesh(new THREE.BoxGeometry(.045, .56, .045), scaffoldMat);
+      upright.position.set(x, 1.05, .31); billboard.add(upright);
+      const brace = new THREE.Mesh(new THREE.BoxGeometry(.03, .62, .03), scaffoldMat);
+      brace.position.set(x * .52, 1.08, .29); brace.rotation.z = x < 0 ? -.68 : .68; billboard.add(brace);
+    }
+    const crossbar = new THREE.Mesh(new THREE.BoxGeometry(.98, .04, .04), scaffoldMat);
+    crossbar.position.set(0, 1.08, .31); billboard.add(crossbar);
+    mainTower.add(billboard);
+
+    // Small illuminated street lamps make the miniature city feel inhabited.
+    const streetLampMat = new THREE.MeshStandardMaterial({ color: 0x192125, metalness: .72, roughness: .25 });
+    for (const [x, z] of [[-1.78, .25], [1.66, .4], [-.98, 1.24]]) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(.018, .03, .72, 10), streetLampMat); post.position.set(x, -1.42, z); interior.add(post);
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(.15, .018, .018), streetLampMat); arm.position.set(x + .065, -1.06, z); interior.add(arm);
+      const head = new THREE.Mesh(new THREE.SphereGeometry(.072, 16, 12), new THREE.MeshStandardMaterial({ color: 0xffdca5, emissive: 0xffb75c, emissiveIntensity: 2.4, roughness: .3 }));
+      head.position.set(x + .13, -1.07, z); interior.add(head);
+      const halo = new THREE.Mesh(new THREE.SphereGeometry(.115, 16, 12), new THREE.MeshBasicMaterial({ color: 0xffc778, transparent: true, opacity: .16, depthWrite: false }));
+      halo.position.copy(head.position); interior.add(halo);
+      const glow = new THREE.PointLight(0xffb75c, 2.28, 1.15, 2); glow.position.copy(head.position); interior.add(glow);
+    }
+
+    // A lit outdoor Christmas tree adds a warm focal point to the snowy street scene.
+    const tree = new THREE.Group();
+    tree.position.set(1.34, -1.76, .88);
+    const trunk = new THREE.Mesh(
+      new THREE.CylinderGeometry(.07, .09, .42, 10),
+      new THREE.MeshStandardMaterial({ color: 0x4b2b18, roughness: .8 })
+    );
+    trunk.position.y = .21; tree.add(trunk);
+    const needles = new THREE.MeshStandardMaterial({ color: 0x0b3828, roughness: .77, metalness: .03 });
+    [[.47, .62, .34], [.37, .55, .67], [.27, .46, .96]].forEach(([radius, height, y]) => {
+      const branchTier = new THREE.Mesh(new THREE.ConeGeometry(radius, height, 20), needles);
+      branchTier.position.y = y; branchTier.castShadow = true; branchTier.receiveShadow = true; tree.add(branchTier);
+    });
+    const treeTop = new THREE.Mesh(new THREE.SphereGeometry(.075, 12, 10), new THREE.MeshStandardMaterial({ color: 0xffd17d, emissive: 0xff8d32, emissiveIntensity: 2.2, roughness: .3 }));
+    treeTop.position.y = 1.28; tree.add(treeTop);
+    const treeLightPositions = [
+      [-.25, .34, .28], [.26, .44, .22], [.05, .57, -.35],
+      [-.20, .70, -.16], [.23, .78, -.10], [-.08, .94, .23], [.11, 1.06, -.12]
+    ];
+    for (let index = 0; index < treeLightPositions.length; index++) {
+      const [x, y, z] = treeLightPositions[index];
+      const bulb = new THREE.Mesh(
+        new THREE.SphereGeometry(.052, 12, 10),
+        new THREE.MeshStandardMaterial({ color: 0xffdba1, emissive: 0xff9d3c, emissiveIntensity: 2.6, roughness: .22 })
+      );
+      bulb.position.set(x, y, z); tree.add(bulb);
+      if (index % 2 === 0) {
+        const treeGlow = new THREE.PointLight(0xffa64d, .72, .72, 2);
+        treeGlow.position.set(x, y, z); tree.add(treeGlow);
+      }
+    }
+    interior.add(tree);
+
+    // A miniature red London double-decker bus sits in front of the main office tower.
+    const bus = new THREE.Group();
+    bus.position.set(.16, -1.67, .83);
+    bus.rotation.y = -.06;
+    const busRed = new THREE.MeshStandardMaterial({ color: 0xb90d1d, metalness: .18, roughness: .36 });
+    const busGlass = new THREE.MeshStandardMaterial({ color: 0x102e3b, roughness: .15, metalness: .35, emissive: 0x07161e, emissiveIntensity: .24 });
+    const litBusGlass = new THREE.MeshStandardMaterial({ color: 0xffd196, roughness: .2, metalness: .12, emissive: 0xff9d3d, emissiveIntensity: 1.35 });
+    const lowerDeck = new THREE.Mesh(new THREE.BoxGeometry(1.08, .27, .36), busRed);
+    lowerDeck.position.y = .18; lowerDeck.castShadow = true; bus.add(lowerDeck);
+    const upperDeck = new THREE.Mesh(new THREE.BoxGeometry(1.00, .29, .34), busRed);
+    upperDeck.position.y = .46; upperDeck.castShadow = true; bus.add(upperDeck);
+    for (const y of [.19, .47]) {
+      for (let index = 0; index < 4; index++) {
+        const window = new THREE.Mesh(new THREE.BoxGeometry(.18, .145, .016), litBusGlass);
+        window.position.set(-.31 + index * .205, y, .189); bus.add(window);
+      }
+    }
+    // Full-width teal advertising strip, filling the gap between the two lit window rows.
+    const advertisement = new THREE.Mesh(new THREE.BoxGeometry(.84, .12, .018), new THREE.MeshBasicMaterial({ color: 0x54c6d2 }));
+    advertisement.position.set(0, .33, .193); bus.add(advertisement);
+    for (const x of [-.36, .36]) {
+      const wheel = new THREE.Mesh(new THREE.CylinderGeometry(.105, .105, .052, 18), new THREE.MeshStandardMaterial({ color: 0x090d10, roughness: .62, metalness: .12 }));
+      wheel.rotation.x = Math.PI / 2; wheel.position.set(x, .07, .19); bus.add(wheel);
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(.043, .043, .055, 14), new THREE.MeshStandardMaterial({ color: 0xb9c4c7, metalness: .8, roughness: .22 }));
+      hub.rotation.x = Math.PI / 2; hub.position.set(x, .07, .218); bus.add(hub);
+    }
+    // The end opposite the Christmas tree is the bus front: two warm-lit windscreen panes flush with the upper body.
+    const litWindscreen = new THREE.MeshStandardMaterial({ color: 0xffe4ae, roughness: .18, metalness: .1, emissive: 0xff9b3f, emissiveIntensity: 1.65 });
+    for (const z of [-.067, .067]) {
+      const windscreenPane = new THREE.Mesh(new THREE.BoxGeometry(.022, .235, .134), litWindscreen);
+      // The back edge overlaps the upper deck by a fraction, preventing a visible floating gap.
+      windscreenPane.position.set(-.508, .43, z); bus.add(windscreenPane);
+    }
+    for (const z of [-.11, .11]) {
+      const headlight = new THREE.Mesh(new THREE.SphereGeometry(.043, 12, 10), new THREE.MeshStandardMaterial({ color: 0xffffdf, emissive: 0xffd27a, emissiveIntensity: 1.6, roughness: .18 }));
+      headlight.position.set(-.562, .19, z); bus.add(headlight);
+      const headlightGlow = new THREE.PointLight(0xffe1a8, 1.2, 1.12, 2);
+      headlightGlow.position.copy(headlight.position); bus.add(headlightGlow);
+    }
+    // The tree-facing end is the rear, with smaller but still conspicuously bright red tail lights.
+    for (const z of [-.105, .105]) {
+      const tailLight = new THREE.Mesh(new THREE.SphereGeometry(.026, 12, 10), new THREE.MeshStandardMaterial({ color: 0xff2531, emissive: 0xff0012, emissiveIntensity: 1.75, roughness: .2 }));
+      tailLight.position.set(.558, .18, z); bus.add(tailLight);
+      const tailGlow = new THREE.PointLight(0xff1825, .41, .52, 2);
+      tailGlow.position.copy(tailLight.position); bus.add(tailGlow);
+    }
+    interior.add(bus);
+
+    // Keep every flake in the volume of the lowered glass sphere; transparent glass cannot hide a misplaced point.
+    const shellCenterY = -.18;
+    // Snow is parented to `interior`, so use the shell centre expressed in interior-local coordinates.
+    const globeCenterY = shellCenterY - interior.position.y;
+    const snowRadius = 2.50;
+
+    // Painted panorama applied to the inside of the rear half of the globe.
+    function londonBackdropTexture() {
+      // A true 360° hand-painted panorama: landmarks occupy one district while generic London cityscape continues around the globe.
+      const canvas = document.createElement('canvas');
+      canvas.width = 3600; canvas.height = 900;
+      const ctx = canvas.getContext('2d');
+      const sky = ctx.createLinearGradient(0, 0, 0, canvas.height);
+      sky.addColorStop(0, '#9abdc9'); sky.addColorStop(.54, '#7196a7'); sky.addColorStop(1, '#4d7181');
+      ctx.fillStyle = sky; ctx.fillRect(0, 0, canvas.width, canvas.height);
+      // Soft brushy cloud layers keep the panorama painterly rather than photographic.
+      for (let index = 0; index < 92; index++) {
+        const x = (index * 197) % canvas.width;
+        const y = 38 + (index * 71) % 390;
+        const radius = 72 + (index % 6) * 30;
+        const cloud = ctx.createRadialGradient(x, y, 1, x, y, radius);
+        cloud.addColorStop(0, 'rgba(245,252,253,.17)'); cloud.addColorStop(1, 'rgba(245,252,253,0)');
+        ctx.fillStyle = cloud; ctx.beginPath(); ctx.arc(x, y, radius, 0, Math.PI * 2); ctx.fill();
+      }
+      const horizon = 660;
+      ctx.fillStyle = '#456b78'; ctx.fillRect(0, horizon, canvas.width, canvas.height - horizon);
+      // Generic low-rise blocks run continuously around the panorama to eliminate a stretched or empty reverse side.
+      for (let index = 0; index < 62; index++) {
+        const x = index * 60 - 20;
+        const width = 46 + (index * 17) % 42;
+        const height = 54 + (index * 47) % 178;
+        ctx.fillStyle = index % 3 === 0 ? '#294b58' : index % 3 === 1 ? '#345a67' : '#2e5260';
+        ctx.fillRect(x, horizon - height, width, height);
+        ctx.fillStyle = 'rgba(187,218,222,.20)';
+        for (let row = 0; row < Math.max(1, Math.floor(height / 35)); row++) {
+          ctx.fillRect(x + 10, horizon - height + 12 + row * 28, Math.max(12, width - 22), 4);
+        }
+      }
+      // Landmark district — placed across a portion of the panorama, not stretched across the whole globe.
+      const bigBenX = 1180;
+      ctx.fillStyle = '#284b58'; ctx.fillRect(bigBenX - 56, 343, 112, horizon - 343);
+      ctx.beginPath(); ctx.moveTo(bigBenX - 70, 343); ctx.lineTo(bigBenX, 142); ctx.lineTo(bigBenX + 70, 343); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#e3dbc2'; ctx.beginPath(); ctx.arc(bigBenX, 388, 33, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#315563'; ctx.beginPath(); ctx.arc(bigBenX, 388, 22, 0, Math.PI * 2); ctx.fill();
+      const bridgeLeft = 1710, bridgeRight = 2115;
+      ctx.fillStyle = '#294b58';
+      ctx.fillRect(bridgeLeft - 56, 448, 112, horizon - 448); ctx.fillRect(bridgeRight - 56, 412, 112, horizon - 412);
+      ctx.beginPath(); ctx.moveTo(bridgeLeft - 82, 448); ctx.lineTo(bridgeLeft, 274); ctx.lineTo(bridgeLeft + 82, 448); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(bridgeRight - 82, 412); ctx.lineTo(bridgeRight, 235); ctx.lineTo(bridgeRight + 82, 412); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = '#294b58'; ctx.lineWidth = 34;
+      ctx.beginPath(); ctx.moveTo(bridgeLeft + 12, 488); ctx.lineTo(bridgeRight - 5, 458); ctx.lineTo(bridgeRight + 230, 512); ctx.stroke();
+      ctx.strokeStyle = '#c7dde0'; ctx.lineWidth = 9;
+      ctx.beginPath(); ctx.moveTo(bridgeLeft, 300); ctx.lineTo(bridgeRight, 260); ctx.lineTo(bridgeRight + 238, 512); ctx.stroke();
+      const eyeX = 2860, eyeY = 414;
+      ctx.strokeStyle = '#d3e2e2'; ctx.lineWidth = 11; ctx.beginPath(); ctx.arc(eyeX, eyeY, 164, 0, Math.PI * 2); ctx.stroke();
+      ctx.strokeStyle = 'rgba(43,78,92,.82)'; ctx.lineWidth = 5;
+      for (let spoke = 0; spoke < 12; spoke++) {
+        const angle = spoke / 12 * Math.PI * 2;
+        ctx.beginPath(); ctx.moveTo(eyeX, eyeY); ctx.lineTo(eyeX + Math.cos(angle) * 159, eyeY + Math.sin(angle) * 159); ctx.stroke();
+      }
+      ctx.fillStyle = '#294b58'; ctx.fillRect(eyeX - 9, eyeY, 18, 240);
+      // Waterside roofs, trees, and snow marks carry the painterly scene through the foreground.
+      ctx.fillStyle = 'rgba(28,58,67,.82)';
+      for (let index = 0; index < 38; index++) {
+        const x = index * 100 + 20;
+        ctx.beginPath(); ctx.arc(x, 648 - (index % 4) * 16, 34 + (index % 3) * 13, Math.PI, 0); ctx.fill();
+      }
+      ctx.fillStyle = 'rgba(237,247,248,.64)';
+      for (let index = 0; index < 320; index++) {
+        const x = (index * 113) % canvas.width, y = 72 + (index * 59) % 700;
+        const size = 1 + (index % 3); ctx.fillRect(x, y, size, size);
+      }
+      const texture = new THREE.CanvasTexture(canvas); texture.colorSpace = THREE.SRGBColorSpace;
+      texture.wrapS = THREE.RepeatWrapping; texture.wrapT = THREE.ClampToEdgeWrapping;
+      return texture;
+    }
+    const londonBackdrop = new THREE.Mesh(
+      new THREE.SphereGeometry(2.565, 160, 64, 0, Math.PI * 2, 0, Math.PI),
+      new THREE.MeshBasicMaterial({ map: londonBackdropTexture(), side: THREE.BackSide, toneMapped: false })
+    );
+    londonBackdrop.position.y = shellCenterY;
+    londonBackdrop.renderOrder = -2;
+    globe.add(londonBackdrop);
+
+    const flakeCount = 18000;
+    const snowGeometry = new THREE.BufferGeometry();
+    const snowPositions = new Float32Array(flakeCount * 3);
+    const snowVelocity = new Float32Array(flakeCount * 3);
+    const snowActive = new Uint8Array(flakeCount);
+    const snowSeed = new Float32Array(flakeCount);
+    let snowRestarting = false;
+    let snowSpawnCursor = 0;
+    function resetSnowflake(index, fromTop = false) {
+      const offset = index * 3;
+      // Reintroduce flakes throughout the upper volume rather than only through the narrow top cap.
+      // This keeps the snowfall visually dense and wide after the initial particle field has cycled.
+      const y = fromTop
+        ? globeCenterY + .58 + Math.random() * 1.52
+        : globeCenterY + (Math.random() * 2 - 1) * (snowRadius - .10);
+      const horizontalLimit = Math.sqrt(Math.max(0, (snowRadius - .06) ** 2 - (y - globeCenterY) ** 2));
+      const angle = Math.random() * Math.PI * 2;
+      const radius = Math.sqrt(Math.random()) * horizontalLimit;
+      snowPositions[offset] = Math.cos(angle) * radius;
+      snowPositions[offset + 1] = y;
+      snowPositions[offset + 2] = Math.sin(angle) * radius;
+      snowVelocity[offset] = 0;
+      snowVelocity[offset + 1] = 0;
+      snowVelocity[offset + 2] = 0;
+      snowActive[index] = 1;
+    }
+    for (let i = 0; i < flakeCount; i++) {
+      resetSnowflake(i);
+      snowSeed[i] = Math.random() * Math.PI * 2;
+    }
+    snowGeometry.setAttribute('position', new THREE.BufferAttribute(snowPositions, 3));
+    const snow = new THREE.Points(snowGeometry, new THREE.PointsMaterial({ color: 0xffffff, size: .035, sizeAttenuation: true, transparent: true, opacity: .92, depthWrite: false }));
+    interior.add(snow);
+
+    // Glass shell is intentionally subtle, with a brighter edge and moving specular reflections.
+    const shellGeometry = new THREE.SphereGeometry(2.618, 112, 80);
+    const glass = new THREE.Mesh(shellGeometry, new THREE.MeshPhysicalMaterial({
+      color: 0xcfeaff, roughness: .04, metalness: 0, transmission: .15, transparent: true,
+      opacity: .20, thickness: .25, ior: 1.36, clearcoat: 1, clearcoatRoughness: .025,
+      envMapIntensity: 1.45, side: THREE.FrontSide, depthWrite: false
+    }));
+    glass.position.y = shellCenterY; glass.renderOrder = 5; globe.add(glass);
+    const rim = new THREE.Mesh(shellGeometry, new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, side: THREE.BackSide,
+      vertexShader: `varying float vFresnel; void main(){ vec3 n=normalize(normalMatrix*normal); vec3 v=normalize(-(modelViewMatrix*vec4(position,1.)).xyz); vFresnel=pow(1.-max(dot(n,v),0.),2.2); gl_Position=projectionMatrix*modelViewMatrix*vec4(position*1.002,1.); }`,
+      fragmentShader: `varying float vFresnel; void main(){ gl_FragColor=vec4(vec3(.72,.91,1.), vFresnel*.64); }`
+    }));
+    rim.position.y = shellCenterY; rim.renderOrder = 6; globe.add(rim);
+    const glint = new THREE.Mesh(new THREE.SphereGeometry(2.6235, 56, 40), new THREE.MeshBasicMaterial({ color: 0xdff7ff, transparent: true, opacity: .045, side: THREE.BackSide, depthWrite: false }));
+    glint.position.y = shellCenterY; glint.renderOrder = 7; globe.add(glint);
+
+    let hoverX = 0, hoverY = 0, dragX = 0, dragY = 0, startX = 0, startY = 0, dragging = false;
+    let snowPushX = 0, snowPushZ = 0;
+    renderer.domElement.addEventListener('pointermove', event => {
+      const rect = renderer.domElement.getBoundingClientRect();
+      hoverX = (event.clientX - rect.left) / rect.width * 2 - 1;
+      hoverY = (event.clientY - rect.top) / rect.height * 2 - 1;
+      const movementX = event.clientX - startX;
+      const movementY = event.clientY - startY;
+      if (dragging) {
+        dragX += movementX * .008; dragY += movementY * .006;
+        // A drag shakes the miniature scene, giving the snow a short-lived lateral gust.
+        snowPushX += movementX * .0009; snowPushZ += movementY * .0009;
+        startX = event.clientX; startY = event.clientY;
+      } else {
+        // Hovering still creates a very subtle current without changing the globe's resting pose.
+        snowPushX += (event.movementX || 0) * .000035;
+        snowPushZ += (event.movementY || 0) * .000035;
+      }
+      hint.classList.add('hidden');
+    }, { passive: true });
+    renderer.domElement.addEventListener('pointerdown', event => { dragging = true; startX = event.clientX; startY = event.clientY; renderer.domElement.setPointerCapture(event.pointerId); });
+    renderer.domElement.addEventListener('pointerup', event => { dragging = false; renderer.domElement.releasePointerCapture(event.pointerId); });
+    renderer.domElement.addEventListener('pointerleave', () => { hoverX = 0; hoverY = 0; });
+
+    const clock = new THREE.Clock();
+    let previousGlobeRotationX = globe.rotation.x;
+    let previousGlobeRotationY = globe.rotation.y;
+    function animate() {
+      const t = clock.getElapsedTime();
+      // Stagger a restart so new flakes trickle in instead of suddenly filling the top half of the globe.
+      if (snowing && snowRestarting) {
+        let released = 0;
+        let scanned = 0;
+        while (released < 52 && scanned < flakeCount) {
+          const index = snowSpawnCursor;
+          snowSpawnCursor = (snowSpawnCursor + 1) % flakeCount;
+          scanned++;
+          if (!snowActive[index]) {
+            resetSnowflake(index, true);
+            released++;
+          }
+        }
+        if (released < 52) snowRestarting = false;
+      }
+      const position = snowGeometry.attributes.position.array;
+      const rotationImpulseX = globe.rotation.x - previousGlobeRotationX;
+      const rotationImpulseY = globe.rotation.y - previousGlobeRotationY;
+      for (let i = 0; i < flakeCount; i++) {
+        if (!snowActive[i]) continue;
+        const offset = i * 3;
+        const x = position[offset], z = position[offset + 2];
+        // Rotation swirls the flakes around the local vertical axis; pointer movement adds a gust.
+        snowVelocity[offset] += snowPushX * .042 - z * rotationImpulseY * .17;
+        snowVelocity[offset + 2] += snowPushZ * .042 + x * rotationImpulseY * .17 + rotationImpulseX * .035;
+        snowVelocity[offset] *= .93;
+        snowVelocity[offset + 2] *= .93;
+        position[offset + 1] -= .010 + (i % 7) * .00062;
+        position[offset] += snowVelocity[offset] + Math.sin(t * .78 + snowSeed[i]) * .0009;
+        position[offset + 2] += snowVelocity[offset + 2] + Math.cos(t * .61 + snowSeed[i] * 1.7) * .00048;
+        const distanceFromGlobeCenter = position[offset] ** 2 + (position[offset + 1] - globeCenterY) ** 2 + position[offset + 2] ** 2;
+        if (position[offset + 1] < globeCenterY - snowRadius + .16 || distanceFromGlobeCenter > (snowRadius - .035) ** 2) {
+          if (snowing) {
+            resetSnowflake(i, true);
+          } else {
+            // Let existing flakes complete their fall, then retire them until snowfall is restarted.
+            snowActive[i] = 0;
+            position[offset + 1] = -99;
+          }
+        }
+      }
+      snowGeometry.attributes.position.needsUpdate = true;
+      snowPushX *= .88;
+      snowPushZ *= .88;
+      const targetY = -.38 + hoverX * .37 + dragX;
+      const targetX = -.08 + hoverY * .15 + dragY;
+      globe.rotation.y += (targetY - globe.rotation.y) * .055;
+      globe.rotation.x += (targetX - globe.rotation.x) * .055;
+      previousGlobeRotationX = globe.rotation.x;
+      previousGlobeRotationY = globe.rotation.y;
+      renderer.render(scene, camera);
+      requestAnimationFrame(animate);
+    }
+    animate();
+
+    addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+  </script>
+</body>
+</html>
