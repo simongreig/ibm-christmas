@@ -59,9 +59,14 @@
       letter-spacing: .1em; text-transform: uppercase; cursor: pointer; transition: background .2s ease, border-color .2s ease;
     }
     .snow-toggle:hover { background: rgba(57, 96, 113, .78); border-color: rgba(218, 247, 255, .9); }
-    .fairy-toggle { left: 142px; }
+    .fairy-toggle { left: 24px; bottom: 62px; }
     .fairy-lights { transition: opacity .24s ease, visibility .24s ease; }
     .fairy-lights.is-hidden { opacity: 0; visibility: hidden; }
+    @media (max-width: 560px) {
+      .snow-toggle { left: 18px; }
+      .fairy-toggle { left: 18px; bottom: 62px; }
+      .credit { right: 18px; bottom: 102px; font-size: 10px; }
+    }
   </style>
   <script type="importmap">
     { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" } }
@@ -69,7 +74,6 @@
 </head>
 <body>
   <main id="stage" aria-label="Interactive snow globe containing an IBM city building"></main>
-  <div class="instruction">Move mouse · drag to rotate</div>
   <div class="fairy-lights" aria-hidden="true"></div>
   <div class="credit">IBM Christmas by Simon Greig</div>
   <button class="snow-toggle" id="snow-toggle" type="button" aria-pressed="true">Stop snow</button>
@@ -79,7 +83,6 @@
     import * as THREE from 'three';
 
     const stage = document.querySelector('#stage');
-    const hint = document.querySelector('.instruction');
     const snowToggle = document.querySelector('#snow-toggle');
     const fairyToggle = document.querySelector('#fairy-toggle');
     let snowing = true;
@@ -597,7 +600,6 @@
         snowPushX += (event.movementX || 0) * .000035;
         snowPushZ += (event.movementY || 0) * .000035;
       }
-      hint.classList.add('hidden');
     }, { passive: true });
     renderer.domElement.addEventListener('pointerdown', event => { dragging = true; startX = event.clientX; startY = event.clientY; renderer.domElement.setPointerCapture(event.pointerId); });
     renderer.domElement.addEventListener('pointerup', event => { dragging = false; renderer.domElement.releasePointerCapture(event.pointerId); });
