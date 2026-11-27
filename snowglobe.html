@@ -98,7 +98,7 @@
       fairyToggle.setAttribute('aria-pressed', String(!hidden));
     });
     const fairyColors = ['#ff5964', '#ffc857', '#65dc9b', '#62b7ff', '#be8cff', '#ff82bd', '#7fe6e1'];
-    for (let index = 0; index < 15; index++) {
+    for (let index = 0; index < 8; index++) {
       const bulb = document.createElement('span');
       bulb.className = 'fairy-bulb';
       bulb.style.setProperty('--bulb', fairyColors[index % fairyColors.length]);
