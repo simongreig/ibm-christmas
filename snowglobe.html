@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>IBM City Snow Globe</title>
+  <title>IBM Christmas</title>
   <style>
     :root { color-scheme: dark; }
     * { box-sizing: border-box; }
@@ -59,6 +59,9 @@
       letter-spacing: .1em; text-transform: uppercase; cursor: pointer; transition: background .2s ease, border-color .2s ease;
     }
     .snow-toggle:hover { background: rgba(57, 96, 113, .78); border-color: rgba(218, 247, 255, .9); }
+    .fairy-toggle { left: 142px; }
+    .fairy-lights { transition: opacity .24s ease, visibility .24s ease; }
+    .fairy-lights.is-hidden { opacity: 0; visibility: hidden; }
   </style>
   <script type="importmap">
     { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" } }
@@ -70,6 +73,7 @@
   <div class="fairy-lights" aria-hidden="true"></div>
   <div class="credit">IBM Christmas by Simon Greig</div>
   <button class="snow-toggle" id="snow-toggle" type="button" aria-pressed="true">Stop snow</button>
+  <button class="snow-toggle fairy-toggle" id="fairy-toggle" type="button" aria-pressed="true">Hide lights</button>
 
   <script type="module">
     import * as THREE from 'three';
@@ -77,6 +81,7 @@
     const stage = document.querySelector('#stage');
     const hint = document.querySelector('.instruction');
     const snowToggle = document.querySelector('#snow-toggle');
+    const fairyToggle = document.querySelector('#fairy-toggle');
     let snowing = true;
     snowToggle.addEventListener('click', () => {
       snowing = !snowing;
@@ -87,6 +92,11 @@
     });
     // Screen-space fairy lights remain fixed above the scene instead of rotating with the globe.
     const fairyLights = document.querySelector('.fairy-lights');
+    fairyToggle.addEventListener('click', () => {
+      const hidden = fairyLights.classList.toggle('is-hidden');
+      fairyToggle.textContent = hidden ? 'Show lights' : 'Hide lights';
+      fairyToggle.setAttribute('aria-pressed', String(!hidden));
+    });
     const fairyColors = ['#ff5964', '#ffc857', '#65dc9b', '#62b7ff', '#be8cff', '#ff82bd', '#7fe6e1'];
     for (let index = 0; index < 29; index++) {
       const bulb = document.createElement('span');
